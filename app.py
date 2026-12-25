@@ -8,20 +8,31 @@ from datetime import datetime
 
 # পেজ সেটআপ ও ব্র্যান্ডিং
 st.set_page_config(
-    page_title="Stock Wealth - Options & SMC Signal App",
+    page_title="Stock Wealth - Pro Options Signal",
     page_icon="📈",
     layout="wide"
 )
 
 st.markdown("""
     <style>
-    .main-title {font-size: 28px; font-weight: bold; color: #1E3A8A;}
-    .sub-title {font-size: 14px; color: #4B5563; margin-bottom: 18px;}
+    .main-title {font-size: 26px; font-weight: bold; color: #1E3A8A;}
+    .sub-title {font-size: 13px; color: #4B5563; margin-bottom: 16px;}
+    .signal-card {
+        border: 1.5px solid #E5E7EB;
+        border-radius: 12px;
+        padding: 14px;
+        margin-bottom: 14px;
+        background-color: #F9FAFB;
+    }
+    .bull-card {border-left: 6px solid #16A34A;}
+    .bear-card {border-left: 6px solid #DC2626;}
+    .card-title {font-size: 18px; font-weight: bold; margin-bottom: 6px;}
+    .card-row {font-size: 14px; margin: 3px 0; color: #111827;}
     </style>
 """, unsafe_allow_html=True)
 
-st.markdown('<div class="main-title">📈 Stock Wealth — Nifty & Crude Oil Options Scanner</div>', unsafe_allow_html=True)
-st.markdown('<div class="sub-title">Exact ATM Strike Suggestions (CE / PE) | SMC (BOS, FVG, Sweep) | EMA + RSI | Momentum</div>', unsafe_allow_html=True)
+st.markdown('<div class="main-title">📈 Stock Wealth — Pro Signal & Options Card</div>', unsafe_allow_html=True)
+st.markdown('<div class="sub-title">পরিষ্কার CMP vs Entry Trigger | Exit (T1/T2) | Stop-Loss | Risk | Timeframe | কেন ট্রেড নেবেন</div>', unsafe_allow_html=True)
 
 # অ্যাসেট তালিকা
 NIFTY_50_STOCKS = [
@@ -73,15 +84,14 @@ timeframe_choice = st.sidebar.selectbox(
 )
 
 st.sidebar.markdown("---")
-st.sidebar.subheader("🛢️ MCX Crude Oil Mini প্রাইস (ঐচ্ছিক)")
+st.sidebar.subheader("🛢️ MCX Crude Oil Mini প্রাইস")
 mcx_crude_price = st.sidebar.number_input(
-    "আপনার ব্রোকার অ্যাপে চলা MCX Crude Oil-এর দাম লিখুন (₹):",
-    min_value=1000, max_value=20000, value=6200, step=10,
-    help="সঠিক ATM Strike Price (যেমন 6200 CE বা 7850 PE) বের করার জন্য এখানে বর্তমান দাম লিখুন।"
+    "ব্রোকার অ্যাপে চলা MCX Crude Oil-এর দাম (₹):",
+    min_value=1000, max_value=20000, value=6200, step=10
 )
 
 vol_multiplier = st.sidebar.slider(
-    "ভলিউম মাল্টিপ্লায়ার (গড়ের কত গুণ)",
+    "ভলিউম মাল্টিপ্লায়ার",
     min_value=1.0, max_value=3.0, value=1.0, step=0.1
 )
 
@@ -164,7 +174,9 @@ def run_scanner(stock_list, strategy, timeframe, vol_mult, crude_spot):
             last = df.iloc[-1]
             c1, c3 = df.iloc[-3], df.iloc[-1]
 
-            close_price = float(last['Close'])
+            cmp_price = float(last['Close'])
+            candle_high = float(last['High'])
+            candle_low = float(last['Low'])
             volume = float(last['Volume'])
             vol_avg = float(last['Vol_Avg']) if not np.isnan(last['Vol_Avg']) else 1.0
             rsi_val = float(last['RSI'])
@@ -177,103 +189,114 @@ def run_scanner(stock_list, strategy, timeframe, vol_mult, crude_spot):
 
             vol_ok = (vol_avg == 0) or (volume >= vol_mult * vol_avg)
             direction = None
-            setup_note = ""
+            reason_text = ""
 
             # ১. SMC
             if "SMC" in strategy:
                 bull_fvg = float(c3['Low']) > float(c1['High'])
                 bear_fvg = float(c3['High']) < float(c1['Low'])
-                bull_bos = close_price > float(last['Prev_High_20'])
-                bear_bos = close_price < float(last['Prev_Low_20'])
-                bull_sweep = float(last['Low']) < float(last['Prev_Low_20']) and close_price > float(last['Prev_Low_20'])
-                bear_sweep = float(last['High']) > float(last['Prev_High_20']) and close_price < float(last['Prev_High_20'])
+                bull_bos = cmp_price > float(last['Prev_High_20'])
+                bear_bos = cmp_price < float(last['Prev_Low_20'])
+                bull_sweep = candle_low < float(last['Prev_Low_20']) and cmp_price > float(last['Prev_Low_20'])
+                bear_sweep = candle_high > float(last['Prev_High_20']) and cmp_price < float(last['Prev_High_20'])
 
                 if bull_bos or bull_fvg or bull_sweep:
                     direction = "BULL"
                     tags = []
-                    if bull_bos: tags.append("BOS")
-                    if bull_fvg: tags.append("Bull FVG")
-                    if bull_sweep: tags.append("Sweep")
-                    setup_note = "SMC: " + "+".join(tags)
+                    if bull_bos: tags.append("Break of Structure (BOS) Up")
+                    if bull_fvg: tags.append("Bullish Fair Value Gap (FVG)")
+                    if bull_sweep: tags.append("Low Liquidity Sweep")
+                    reason_text = " + ".join(tags)
                 elif bear_bos or bear_fvg or bear_sweep:
                     direction = "BEAR"
                     tags = []
-                    if bear_bos: tags.append("BOS")
-                    if bear_fvg: tags.append("Bear FVG")
-                    if bear_sweep: tags.append("Sweep")
-                    setup_note = "SMC: " + "+".join(tags)
+                    if bear_bos: tags.append("Break of Structure (BOS) Down")
+                    if bear_fvg: tags.append("Bearish Fair Value Gap (FVG)")
+                    if bear_sweep: tags.append("High Liquidity Sweep")
+                    reason_text = " + ".join(tags)
 
             # ২. EMA + RSI
             elif "EMA + RSI" in strategy:
                 if ema_f > ema_s and (48 <= rsi_val <= 78) and vol_ok:
                     direction = "BULL"
-                    setup_note = "EMA Bullish + RSI"
+                    reason_text = f"EMA {fast_ema} > EMA {slow_ema} & RSI {round(rsi_val,1)} (Bullish Momentum)"
                 elif ema_f < ema_s and (22 <= rsi_val <= 52) and vol_ok:
                     direction = "BEAR"
-                    setup_note = "EMA Bearish + RSI"
+                    reason_text = f"EMA {fast_ema} < EMA {slow_ema} & RSI {round(rsi_val,1)} (Bearish Momentum)"
 
             # ৩. Momentum
             else:
-                body = abs(float(last['Close']) - float(last['Open']))
-                candle_range = float(last['High']) - float(last['Low'])
+                body = abs(cmp_price - float(last['Open']))
+                candle_range = candle_high - candle_low
                 strong_candle = candle_range > 0 and (body / candle_range) >= 0.55
 
-                if strong_candle and float(last['Close']) > float(last['Open']) and rsi_val > 52 and vol_ok:
+                if strong_candle and cmp_price > float(last['Open']) and rsi_val > 52 and vol_ok:
                     direction = "BULL"
-                    setup_note = "Bull Momentum"
-                elif strong_candle and float(last['Close']) < float(last['Open']) and rsi_val < 48 and vol_ok:
+                    reason_text = "শক্তিশালী বুলিশ ক্যান্ডেল ও হাই ভলিউম ব্রেকআউট"
+                elif strong_candle and cmp_price < float(last['Open']) and rsi_val < 48 and vol_ok:
                     direction = "BEAR"
-                    setup_note = "Bear Momentum"
+                    reason_text = "শক্তিশালী বিয়ারিশ ক্যান্ডেল ও হাই ভলিউম ব্রেকডাউন"
 
-            # অপশনের জন্য ফলব্যাক বায়াস (যাতে সবসময় Nifty ও Crude Oil-এ কোনদিকে ট্রেড নেবেন তা দেখায়)
+            # অপশনের জন্য ফলব্যাক বায়াস
             if direction is None and ticker in OPTIONS_ASSETS:
                 if ema_f >= ema_s:
                     direction = "BULL"
-                    setup_note = "Trend Bias (EMA Up)"
+                    reason_text = f"EMA {fast_ema} ওপরে থাকায় আপ-ট্রেন্ড বায়াস (RSI {round(rsi_val,1)})"
                 else:
                     direction = "BEAR"
-                    setup_note = "Trend Bias (EMA Down)"
+                    reason_text = f"EMA {fast_ema} নিচে থাকায় ডাউন-ট্রেন্ড বায়াস (RSI {round(rsi_val,1)})"
 
             if direction:
                 opt_type = "CE" if direction == "BULL" else "PE"
                 emoji = "🟢" if direction == "BULL" else "🔴"
 
                 if ticker == "^NSEI":
-                    strike = round_to_step(close_price, 50)
+                    strike = round_to_step(cmp_price, 50)
                     trade_call = f"{emoji} NIFTY {strike} {opt_type} BUY"
-                    spot_str = f"₹{round(close_price, 2)}"
                     currency = "₹"
                 elif ticker == "^NSEBANK":
-                    strike = round_to_step(close_price, 100)
+                    strike = round_to_step(cmp_price, 100)
                     trade_call = f"{emoji} BANKNIFTY {strike} {opt_type} BUY"
-                    spot_str = f"₹{round(close_price, 2)}"
                     currency = "₹"
                 elif ticker == "CL=F":
                     strike = round_to_step(crude_spot, 50)
                     trade_call = f"{emoji} CRUDEOILM {strike} {opt_type} BUY"
-                    spot_str = f"₹{crude_spot} (WTI ${round(close_price, 2)})"
                     currency = "$"
                 else:
                     clean_name = ticker.replace(".NS", "").replace(".BO", "")
                     trade_call = f"{emoji} {clean_name} {'BUY' if direction == 'BULL' else 'SELL'}"
-                    spot_str = f"₹{round(close_price, 2)}"
                     currency = "₹"
 
-                entry = round(close_price, 2)
+                cmp_rounded = round(cmp_price, 2)
+                risk_pts = round(1.5 * atr_val, 2)
+                buffer_pts = round(0.1 * atr_val, 2)
+
                 if direction == "BULL":
-                    sl = round(entry - (1.5 * atr_val), 2)
-                    t1 = round(entry + (2.0 * atr_val), 2)
+                    entry_price = round(max(candle_high, cmp_price) + buffer_pts, 2)
+                    sl = round(entry_price - risk_pts, 2)
+                    exit_t1 = round(entry_price + (1.5 * risk_pts), 2)
+                    exit_t2 = round(entry_price + (2.5 * risk_pts), 2)
+                    entry_text = f"{currency}{entry_price} (এর ওপরে গেলে এন্ট্রি)"
                 else:
-                    sl = round(entry + (1.5 * atr_val), 2)
-                    t1 = round(entry - (2.0 * atr_val), 2)
+                    entry_price = round(min(candle_low, cmp_price) - buffer_pts, 2)
+                    sl = round(entry_price + risk_pts, 2)
+                    exit_t1 = round(entry_price - (1.5 * risk_pts), 2)
+                    exit_t2 = round(entry_price - (2.5 * risk_pts), 2)
+                    entry_text = f"{currency}{entry_price} (এর নিচে গেলে এন্ট্রি)"
 
                 results.append({
-                    "Trade Signal": trade_call,
-                    "Spot Price": spot_str,
-                    "Setup": setup_note,
-                    "Chart SL": f"{currency}{sl}",
-                    "Chart Target": f"{currency}{t1}",
-                    "RSI": round(rsi_val, 1)
+                    "direction": direction,
+                    "trade": trade_call,
+                    "timeframe": timeframe,
+                    "reason": reason_text,
+                    "cmp": f"{currency}{cmp_rounded}",
+                    "entry": entry_text,
+                    "sl": f"{currency}{sl}",
+                    "t1": f"{currency}{exit_t1}",
+                    "t2": f"{currency}{exit_t2}",
+                    "risk": f"{currency}{risk_pts} pts",
+                    "rr": "1:1.5 / 1:2.5",
+                    "rsi": round(rsi_val, 1)
                 })
         except Exception:
             continue
@@ -282,7 +305,7 @@ def run_scanner(stock_list, strategy, timeframe, vol_mult, crude_spot):
 
     progress_bar.empty()
     status_text.empty()
-    return pd.DataFrame(results)
+    return results
 
 # ড্যাশবোর্ড
 if "Options:" in asset_choice:
@@ -292,27 +315,42 @@ elif "Nifty 50" in asset_choice:
 else:
     selected_list = SENSEX_STOCKS
 
-if st.button("🚀 লাইভ সিগন্যাল বের করুন (CE / PE)", type="primary", use_container_width=True):
+if st.button("🚀 লাইভ সিগন্যাল বের করুন (Entry / Exit / SL)", type="primary", use_container_width=True):
     with st.spinner("মার্কেট ডেটা অ্যানালাইসিস করা হচ্ছে..."):
-        df_results = run_scanner(selected_list, strategy_choice, timeframe_choice, vol_multiplier, mcx_crude_price)
+        signals = run_scanner(selected_list, strategy_choice, timeframe_choice, vol_multiplier, mcx_crude_price)
 
     scan_time = datetime.now().strftime("%d-%b-%Y %I:%M %p")
 
-    if not df_results.empty:
-        st.success(f"✅ মোট {len(df_results)} টি সিগন্যাল পাওয়া গেছে! ({timeframe_choice} | {scan_time})")
-        st.dataframe(df_results, use_container_width=True, hide_index=True)
+    if signals:
+        st.success(f"✅ মোট {len(signals)} টি সিগন্যাল পাওয়া গেছে! | টাইমফ্রেম: {timeframe_choice} | সময়: {scan_time}")
 
-        wa_message = f"📈 *Stock Wealth Options Alert*\n🕒 {scan_time}\n📊 {strategy_choice} ({timeframe_choice})\n"
-        for _, row in df_results.iterrows():
+        wa_message = f"📈 *Stock Wealth Pro Signal*\n🕒 {scan_time}\n⏱ Timeframe: {timeframe_choice}\n📊 Strategy: {strategy_choice}\n"
+
+        for s in signals:
+            card_class = "bull-card" if s['direction'] == "BULL" else "bear-card"
+            st.markdown(f"""
+                <div class="signal-card {card_class}">
+                    <div class="card-title">{s['trade']}</div>
+                    <div class="card-row">⏱ <b>টাইমফ্রেম:</b> {s['timeframe']}</div>
+                    <div class="card-row">🧠 <b>কেন নেবেন (Reason):</b> {s['reason']}</div>
+                    <div class="card-row">📍 <b>বর্তমান দাম (CMP):</b> {s['cmp']}</div>
+                    <div class="card-row">🚪 <b>কোথায় এন্ট্রি (Entry):</b> {s['entry']}</div>
+                    <div class="card-row">🎯 <b>এক্সিট / টার্গেট:</b> T1: {s['t1']} | T2: {s['t2']}</div>
+                    <div class="card-row">🛑 <b>স্টপ-লস (SL):</b> {s['sl']} &nbsp;|&nbsp; ⚠️ <b>Risk:</b> {s['risk']} (R:R {s['rr']})</div>
+                </div>
+            """, unsafe_allow_html=True)
+
             wa_message += (
-                f"\n*{row['Trade Signal']}*\n"
-                f"• Spot: {row['Spot Price']}\n"
-                f"• Setup: {row['Setup']}\n"
-                f"• Chart SL: {row['Chart SL']} | Target: {row['Chart Target']}\n"
-                f"• RSI: {row['RSI']}\n"
+                f"\n*{s['trade']}*\n"
+                f"• কেন নেবেন: {s['reason']}\n"
+                f"• CMP (বর্তমান): {s['cmp']}\n"
+                f"• Entry: {s['entry']}\n"
+                f"• Exit (T1): {s['t1']} | T2: {s['t2']}\n"
+                f"• Stop-Loss: {s['sl']}\n"
+                f"• Risk: {s['risk']} (R:R {s['rr']})\n"
             )
-        wa_message += "\n⚠️ *Disclaimer:* শিক্ষামূলক ও চার্ট অ্যানালাইসিসের জন্য।"
 
+        wa_message += "\n⚠️ *Disclaimer:* শিক্ষামূলক ও চার্ট অ্যানালাইসিসের জন্য।"
         wa_link = f"https://wa.me/?text={urllib.parse.quote(wa_message)}"
         st.link_button("📲 ১-ক্লিকে WhatsApp গ্রুপে শেয়ার করুন", wa_link, use_container_width=True)
 
@@ -328,4 +366,4 @@ if st.button("🚀 লাইভ সিগন্যাল বের করুন 
         st.warning("এই মুহূর্তে কোনো সিগন্যাল পাওয়া যায়নি। অন্য টাইমফ্রেম বা স্ট্র্যাটেজি দিয়ে চেষ্টা করুন।")
 
 st.markdown("---")
-st.caption("দ্রষ্টব্য: নিফটি, ব্যাংক নিফটি এবং ক্রুড অয়েল মিনির ক্ষেত্রে ATM Strike Price অটোমেটিক দেখানো হয়। ট্রেড নেওয়ার আগে ব্রোকারের লাইভ অপশন চেইনে প্রিমিয়াম ও SL মিলিয়ে নেবেন।")
+st.caption("দ্রষ্টব্য: Entry, Exit এবং Stop-Loss স্পট/ফিউচার্স চার্ট অনুযায়ী দেখানো হয়। অপশনে ট্রেড নেওয়ার আগে ব্রোকারের লাইভ প্রিমিয়াম ও নিজের ক্যাপিটাল রিস্ক মিলিয়ে নেবেন।")

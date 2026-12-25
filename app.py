@@ -8,7 +8,7 @@ from datetime import datetime
 
 # পেজ সেটআপ ও ব্র্যান্ডিং
 st.set_page_config(
-    page_title="Stock Wealth - Pro Signal Scanner",
+    page_title="Stock Wealth - Options & SMC Signal App",
     page_icon="📈",
     layout="wide"
 )
@@ -20,8 +20,8 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
-st.markdown('<div class="main-title">📈 Stock Wealth — Pro Signal & SMC Scanner</div>', unsafe_allow_html=True)
-st.markdown('<div class="sub-title">Strategies: EMA+RSI | SMC (BOS & FVG) | VWAP/Momentum | Assets: Nifty, Sensex & Crude Oil Options</div>', unsafe_allow_html=True)
+st.markdown('<div class="main-title">📈 Stock Wealth — Nifty & Crude Oil Options Scanner</div>', unsafe_allow_html=True)
+st.markdown('<div class="sub-title">Exact ATM Strike Suggestions (CE / PE) | SMC (BOS, FVG, Sweep) | EMA + RSI | Momentum</div>', unsafe_allow_html=True)
 
 # অ্যাসেট তালিকা
 NIFTY_50_STOCKS = [
@@ -40,31 +40,29 @@ SENSEX_STOCKS = [
     "BAJFINANCE.BO", "ULTRACEMCO.BO", "NESTLEIND.BO", "TATAMOTORS.BO", "TATASTEEL.BO"
 ]
 
-COMMODITY_AND_INDEX = [
-    "CL=F",        # Crude Oil Futures (WTI)
-    "BZ=F",        # Brent Crude Oil
-    "GC=F",        # Gold Futures
-    "^NSEI",       # Nifty 50 Index
-    "^NSEBANK"     # Bank Nifty Index
+OPTIONS_ASSETS = [
+    "^NSEI",       # Nifty 50
+    "^NSEBANK",    # Bank Nifty
+    "CL=F",        # Crude Oil (WTI -> MCX Crude Oil Mini bias)
 ]
 
 # সাইডবার কন্ট্রোল প্যানেল
-st.sidebar.header("⚙️ প্রো স্ক্যানার সেটিংস")
+st.sidebar.header("⚙️ অপশন ও স্ক্যানার সেটিংস")
 
 asset_choice = st.sidebar.selectbox(
     "কী স্ক্যান করবেন?",
     (
+        "Options: Nifty, Bank Nifty & Crude Oil Mini",
         "Nifty 50 (Top 30 Stocks)",
-        "Sensex (Top 20 Stocks)",
-        "Crude Oil, Gold & Index (Options Bias)"
+        "Sensex (Top 20 Stocks)"
     )
 )
 
 strategy_choice = st.sidebar.selectbox(
     "স্ট্র্যাটেজি বেছে নিন:",
     (
-        "EMA + RSI + Volume Breakout",
         "SMC (BOS / Liquidity Sweep + FVG)",
+        "EMA + RSI + Volume Breakout",
         "Momentum Breakout (High Volume + Price Action)"
     )
 )
@@ -74,9 +72,17 @@ timeframe_choice = st.sidebar.selectbox(
     ("5m (Scalping/Options)", "15m (Intraday)", "1h (Positional)", "1d (Swing)")
 )
 
+st.sidebar.markdown("---")
+st.sidebar.subheader("🛢️ MCX Crude Oil Mini প্রাইস (ঐচ্ছিক)")
+mcx_crude_price = st.sidebar.number_input(
+    "আপনার ব্রোকার অ্যাপে চলা MCX Crude Oil-এর দাম লিখুন (₹):",
+    min_value=1000, max_value=20000, value=6200, step=10,
+    help="সঠিক ATM Strike Price (যেমন 6200 CE বা 7850 PE) বের করার জন্য এখানে বর্তমান দাম লিখুন।"
+)
+
 vol_multiplier = st.sidebar.slider(
     "ভলিউম মাল্টিপ্লায়ার (গড়ের কত গুণ)",
-    min_value=1.0, max_value=3.0, value=1.2, step=0.1
+    min_value=1.0, max_value=3.0, value=1.0, step=0.1
 )
 
 st.sidebar.markdown("---")
@@ -87,7 +93,7 @@ if enable_callmebot:
     callmebot_apikey = st.sidebar.text_input("CallMeBot API Key:", type="password")
     wa_phone = st.sidebar.text_input("WhatsApp নম্বর (91 সহ):", value="917063747719")
 
-# ইন্ডিকেটর ফাংশনসমূহ
+# ইন্ডিকেটর ফাংশন
 def calculate_rsi(series, period=14):
     delta = series.diff()
     gain = delta.where(delta > 0, 0.0).rolling(window=period).mean()
@@ -103,6 +109,9 @@ def calculate_atr(df, period=14):
     true_range = ranges.max(axis=1)
     return true_range.rolling(window=period).mean()
 
+def round_to_step(price, step):
+    return int(round(price / step) * step)
+
 def send_whatsapp_callmebot(phone, apikey, message):
     try:
         encoded = urllib.parse.quote(message)
@@ -112,18 +121,8 @@ def send_whatsapp_callmebot(phone, apikey, message):
     except Exception:
         return False
 
-def get_display_name(ticker):
-    mapping = {
-        "CL=F": "CRUDE OIL (WTI)",
-        "BZ=F": "BRENT CRUDE",
-        "GC=F": "GOLD FUTURES",
-        "^NSEI": "NIFTY 50 INDEX",
-        "^NSEBANK": "BANK NIFTY"
-    }
-    return mapping.get(ticker, ticker.replace(".NS", "").replace(".BO", ""))
-
-# মূল স্ক্যানার ইঞ্জিন
-def run_scanner(stock_list, strategy, timeframe, vol_mult):
+# স্ক্যানার ইঞ্জিন
+def run_scanner(stock_list, strategy, timeframe, vol_mult, crude_spot):
     results = []
     progress_bar = st.progress(0)
     status_text = st.empty()
@@ -144,8 +143,7 @@ def run_scanner(stock_list, strategy, timeframe, vol_mult):
     total = len(stock_list)
 
     for idx, ticker in enumerate(stock_list):
-        clean_name = get_display_name(ticker)
-        status_text.text(f"স্ক্যান হচ্ছে ({idx+1}/{total}): {clean_name}...")
+        status_text.text(f"স্ক্যান হচ্ছে ({idx+1}/{total}): {ticker}...")
 
         try:
             df = yf.download(ticker, period=period, interval=interval, progress=False)
@@ -164,7 +162,7 @@ def run_scanner(stock_list, strategy, timeframe, vol_mult):
             df['Prev_Low_20'] = df['Low'].shift(1).rolling(window=20).min()
 
             last = df.iloc[-1]
-            c1, c2, c3 = df.iloc[-3], df.iloc[-2], df.iloc[-1]
+            c1, c3 = df.iloc[-3], df.iloc[-1]
 
             close_price = float(last['Close'])
             volume = float(last['Volume'])
@@ -178,23 +176,11 @@ def run_scanner(stock_list, strategy, timeframe, vol_mult):
                 continue
 
             vol_ok = (vol_avg == 0) or (volume >= vol_mult * vol_avg)
-            is_index_or_cmd = ticker in COMMODITY_AND_INDEX
-            currency = "$" if ticker in ["CL=F", "BZ=F", "GC=F"] else "₹"
-
-            signal = None
+            direction = None
             setup_note = ""
 
-            # স্ট্র্যাটেজি ১: EMA + RSI + Volume
-            if "EMA + RSI" in strategy:
-                if ema_f > ema_s and (50 <= rsi_val <= 75) and vol_ok:
-                    signal = "🟢 BUY CE (Call)" if is_index_or_cmd else "🟢 BUY"
-                    setup_note = "EMA Bullish + RSI"
-                elif ema_f < ema_s and (25 <= rsi_val <= 50) and vol_ok:
-                    signal = "🔴 BUY PE (Put)" if is_index_or_cmd else "🔴 SELL"
-                    setup_note = "EMA Bearish + RSI"
-
-            # স্ট্র্যাটেজি ২: SMC (BOS + FVG + Liquidity Sweep)
-            elif "SMC" in strategy:
+            # ১. SMC
+            if "SMC" in strategy:
                 bull_fvg = float(c3['Low']) > float(c1['High'])
                 bear_fvg = float(c3['High']) < float(c1['Low'])
                 bull_bos = close_price > float(last['Prev_High_20'])
@@ -203,57 +189,91 @@ def run_scanner(stock_list, strategy, timeframe, vol_mult):
                 bear_sweep = float(last['High']) > float(last['Prev_High_20']) and close_price < float(last['Prev_High_20'])
 
                 if bull_bos or bull_fvg or bull_sweep:
-                    signal = "🟢 BUY CE (Call)" if is_index_or_cmd else "🟢 BUY"
+                    direction = "BULL"
                     tags = []
                     if bull_bos: tags.append("BOS")
                     if bull_fvg: tags.append("Bull FVG")
                     if bull_sweep: tags.append("Sweep")
                     setup_note = "SMC: " + "+".join(tags)
                 elif bear_bos or bear_fvg or bear_sweep:
-                    signal = "🔴 BUY PE (Put)" if is_index_or_cmd else "🔴 SELL"
+                    direction = "BEAR"
                     tags = []
                     if bear_bos: tags.append("BOS")
                     if bear_fvg: tags.append("Bear FVG")
                     if bear_sweep: tags.append("Sweep")
                     setup_note = "SMC: " + "+".join(tags)
 
-            # স্ট্র্যাটেজি ৩: Momentum Breakout
+            # ২. EMA + RSI
+            elif "EMA + RSI" in strategy:
+                if ema_f > ema_s and (48 <= rsi_val <= 78) and vol_ok:
+                    direction = "BULL"
+                    setup_note = "EMA Bullish + RSI"
+                elif ema_f < ema_s and (22 <= rsi_val <= 52) and vol_ok:
+                    direction = "BEAR"
+                    setup_note = "EMA Bearish + RSI"
+
+            # ৩. Momentum
             else:
                 body = abs(float(last['Close']) - float(last['Open']))
                 candle_range = float(last['High']) - float(last['Low'])
-                strong_candle = candle_range > 0 and (body / candle_range) >= 0.6
+                strong_candle = candle_range > 0 and (body / candle_range) >= 0.55
 
-                if strong_candle and float(last['Close']) > float(last['Open']) and rsi_val > 55 and vol_ok:
-                    signal = "🟢 BUY CE (Call)" if is_index_or_cmd else "🟢 BUY"
-                    setup_note = "Strong Bull Momentum"
-                elif strong_candle and float(last['Close']) < float(last['Open']) and rsi_val < 45 and vol_ok:
-                    signal = "🔴 BUY PE (Put)" if is_index_or_cmd else "🔴 SELL"
-                    setup_note = "Strong Bear Momentum"
+                if strong_candle and float(last['Close']) > float(last['Open']) and rsi_val > 52 and vol_ok:
+                    direction = "BULL"
+                    setup_note = "Bull Momentum"
+                elif strong_candle and float(last['Close']) < float(last['Open']) and rsi_val < 48 and vol_ok:
+                    direction = "BEAR"
+                    setup_note = "Bear Momentum"
 
-            if signal:
+            # অপশনের জন্য ফলব্যাক বায়াস (যাতে সবসময় Nifty ও Crude Oil-এ কোনদিকে ট্রেড নেবেন তা দেখায়)
+            if direction is None and ticker in OPTIONS_ASSETS:
+                if ema_f >= ema_s:
+                    direction = "BULL"
+                    setup_note = "Trend Bias (EMA Up)"
+                else:
+                    direction = "BEAR"
+                    setup_note = "Trend Bias (EMA Down)"
+
+            if direction:
+                opt_type = "CE" if direction == "BULL" else "PE"
+                emoji = "🟢" if direction == "BULL" else "🔴"
+
+                if ticker == "^NSEI":
+                    strike = round_to_step(close_price, 50)
+                    trade_call = f"{emoji} NIFTY {strike} {opt_type} BUY"
+                    spot_str = f"₹{round(close_price, 2)}"
+                    currency = "₹"
+                elif ticker == "^NSEBANK":
+                    strike = round_to_step(close_price, 100)
+                    trade_call = f"{emoji} BANKNIFTY {strike} {opt_type} BUY"
+                    spot_str = f"₹{round(close_price, 2)}"
+                    currency = "₹"
+                elif ticker == "CL=F":
+                    strike = round_to_step(crude_spot, 50)
+                    trade_call = f"{emoji} CRUDEOILM {strike} {opt_type} BUY"
+                    spot_str = f"₹{crude_spot} (WTI ${round(close_price, 2)})"
+                    currency = "$"
+                else:
+                    clean_name = ticker.replace(".NS", "").replace(".BO", "")
+                    trade_call = f"{emoji} {clean_name} {'BUY' if direction == 'BULL' else 'SELL'}"
+                    spot_str = f"₹{round(close_price, 2)}"
+                    currency = "₹"
+
                 entry = round(close_price, 2)
-                if "BUY CE" in signal or signal == "🟢 BUY":
+                if direction == "BULL":
                     sl = round(entry - (1.5 * atr_val), 2)
-                    risk = entry - sl
-                    t1 = round(entry + (1.5 * risk), 2)
-                    t2 = round(entry + (2.5 * risk), 2)
+                    t1 = round(entry + (2.0 * atr_val), 2)
                 else:
                     sl = round(entry + (1.5 * atr_val), 2)
-                    risk = sl - entry
-                    t1 = round(entry - (1.5 * risk), 2)
-                    t2 = round(entry - (2.5 * risk), 2)
+                    t1 = round(entry - (2.0 * atr_val), 2)
 
-                vol_ratio = f"{round(volume / vol_avg, 2)}x" if vol_avg > 0 else "N/A"
                 results.append({
-                    "Asset": clean_name,
-                    "Signal": signal,
+                    "Trade Signal": trade_call,
+                    "Spot Price": spot_str,
                     "Setup": setup_note,
-                    "Entry": f"{currency}{entry}",
-                    "Stop-Loss": f"{currency}{sl}",
-                    "Target 1": f"{currency}{t1}",
-                    "Target 2": f"{currency}{t2}",
-                    "RSI": round(rsi_val, 1),
-                    "Vol Ratio": vol_ratio
+                    "Chart SL": f"{currency}{sl}",
+                    "Chart Target": f"{currency}{t1}",
+                    "RSI": round(rsi_val, 1)
                 })
         except Exception:
             continue
@@ -265,31 +285,31 @@ def run_scanner(stock_list, strategy, timeframe, vol_mult):
     return pd.DataFrame(results)
 
 # ড্যাশবোর্ড
-if "Nifty 50" in asset_choice:
+if "Options:" in asset_choice:
+    selected_list = OPTIONS_ASSETS
+elif "Nifty 50" in asset_choice:
     selected_list = NIFTY_50_STOCKS
-elif "Sensex" in asset_choice:
-    selected_list = SENSEX_STOCKS
 else:
-    selected_list = COMMODITY_AND_INDEX
+    selected_list = SENSEX_STOCKS
 
-if st.button("🚀 লাইভ স্ক্যান শুরু করুন (Find Signals)", type="primary", use_container_width=True):
+if st.button("🚀 লাইভ সিগন্যাল বের করুন (CE / PE)", type="primary", use_container_width=True):
     with st.spinner("মার্কেট ডেটা অ্যানালাইসিস করা হচ্ছে..."):
-        df_results = run_scanner(selected_list, strategy_choice, timeframe_choice, vol_multiplier)
+        df_results = run_scanner(selected_list, strategy_choice, timeframe_choice, vol_multiplier, mcx_crude_price)
 
     scan_time = datetime.now().strftime("%d-%b-%Y %I:%M %p")
 
     if not df_results.empty:
-        st.success(f"✅ মোট {len(df_results)} টি সেটআপ পাওয়া গেছে! ({timeframe_choice} | {scan_time})")
+        st.success(f"✅ মোট {len(df_results)} টি সিগন্যাল পাওয়া গেছে! ({timeframe_choice} | {scan_time})")
         st.dataframe(df_results, use_container_width=True, hide_index=True)
 
-        wa_message = f"📈 *Stock Wealth Pro Alert*\n🕒 {scan_time}\n📊 {strategy_choice} ({timeframe_choice})\n"
+        wa_message = f"📈 *Stock Wealth Options Alert*\n🕒 {scan_time}\n📊 {strategy_choice} ({timeframe_choice})\n"
         for _, row in df_results.iterrows():
             wa_message += (
-                f"\n*{row['Asset']}* — {row['Signal']}\n"
+                f"\n*{row['Trade Signal']}*\n"
+                f"• Spot: {row['Spot Price']}\n"
                 f"• Setup: {row['Setup']}\n"
-                f"• Entry: {row['Entry']} | SL: {row['Stop-Loss']}\n"
-                f"• T1: {row['Target 1']} | T2: {row['Target 2']}\n"
-                f"• RSI: {row['RSI']} | Vol: {row['Vol Ratio']}\n"
+                f"• Chart SL: {row['Chart SL']} | Target: {row['Chart Target']}\n"
+                f"• RSI: {row['RSI']}\n"
             )
         wa_message += "\n⚠️ *Disclaimer:* শিক্ষামূলক ও চার্ট অ্যানালাইসিসের জন্য।"
 
@@ -305,7 +325,7 @@ if st.button("🚀 লাইভ স্ক্যান শুরু করুন 
         with st.expander("📋 WhatsApp মেসেজ প্রিভিউ"):
             st.code(wa_message, language="text")
     else:
-        st.warning("এই মুহূর্তে কোনো অ্যাসেটে নির্ধারিত কন্ডিশন ম্যাচ করেনি। অন্য টাইমফ্রেম বা স্ট্র্যাটেজি দিয়ে চেষ্টা করুন।")
+        st.warning("এই মুহূর্তে কোনো সিগন্যাল পাওয়া যায়নি। অন্য টাইমফ্রেম বা স্ট্র্যাটেজি দিয়ে চেষ্টা করুন।")
 
 st.markdown("---")
-st.caption("দ্রষ্টব্য: Crude Oil-এর প্রাইস গ্লোবাল WTI (`CL=F`) ডলারে দেখানো হয়, যার ট্রেন্ড ও SMC সেটআপ দেখে আপনি MCX Crude Oil অপশনে (CE/PE) ট্রেড প্ল্যান করতে পারবেন।")
+st.caption("দ্রষ্টব্য: নিফটি, ব্যাংক নিফটি এবং ক্রুড অয়েল মিনির ক্ষেত্রে ATM Strike Price অটোমেটিক দেখানো হয়। ট্রেড নেওয়ার আগে ব্রোকারের লাইভ অপশন চেইনে প্রিমিয়াম ও SL মিলিয়ে নেবেন।")
